@@ -5,7 +5,7 @@
 #include <vector>
 #include <algorithm>
 
-#include <Windows.h>
+#include <windows.h>
 #include <detours.h>
 
 // Use a bag to keep things consistent
@@ -98,31 +98,26 @@ static void dig_are_frame(char *play_data)
 	}
 }
 
-static BYTE *orig_are_frame;
 /**
  * hook_are_frame - Asm wrapper for dig practice hook
  * @eax:	Play data
  *
  * Pass the play data to dig_spawn_piece then jump to the original function
  */
-__declspec(naked) static void hook_are_frame()
+__attribute__((regparm(1))) static void (*true_are_frame)(void*) = (void(__attribute__((regparm(1))) *)(void*))0x4107F0;
+__attribute__((regparm(1))) static void (*orig_are_frame)(void*);
+__attribute__((regparm(1))) static void hook_are_frame(void* play)
 {
-	_asm {
-		push eax // Preserve eax
-
-		push eax
-		call dig_are_frame
-		add esp, 4
-
-		pop eax
-
-		jmp [orig_are_frame]
-	}
+    // Does this work?
+    // kinda lucky ltcg chose eax if so
+    dig_are_frame((char*)play);
+    orig_are_frame(play);
 }
 
 static int speed_lock;
 
 using get_timing_t = short(*)(const int table, const int level);
+static get_timing_t true_get_timing = (get_timing_t)0x425610;
 static get_timing_t orig_get_timing;
 /**
  * hook_get_timing - Get a timing for a particular level
@@ -137,6 +132,7 @@ static short hook_get_timing(const int table, const int level)
 }
 
 using get_gravity_t = int(*)(const int mode, const int level);
+static get_gravity_t true_get_gravity = (get_gravity_t)0x40CBA0;
 static get_gravity_t orig_get_gravity;
 /**
  * hook_get_gravity - Get gravity for a particular level
@@ -158,12 +154,13 @@ static int hook_get_gravity(const int mode, const int level)
  */
 void init_practice(const config &cfg)
 {
+    DetourTransactionBegin();
+    DetourUpdateThread(GetCurrentThread());
+
 	speed_lock = cfg.value_int(-1, "practice.speed_lock");
 	if (speed_lock >= 0) {
-		orig_get_timing = (get_timing_t)(DetourFunction(
-				(BYTE*)(0x425610), (BYTE*)(hook_get_timing)));
-		orig_get_gravity = (get_gravity_t)(DetourFunction(
-				(BYTE*)(0x40CBA0), (BYTE*)(hook_get_gravity)));
+        DetourAttachEx(&(PVOID&)true_get_timing, (void*)hook_get_timing, (PDETOUR_TRAMPOLINE*)&orig_get_timing, nullptr, nullptr);
+        DetourAttachEx(&(PVOID&)true_get_gravity, (void*)hook_get_gravity, (PDETOUR_TRAMPOLINE*)&orig_get_gravity, nullptr, nullptr);
 	}
 
 	if (cfg.value_bool(false, "practice.invisible")) {
@@ -187,7 +184,12 @@ void init_practice(const config &cfg)
 	dig.quota = cfg.value_int(0, "practice.dig.quota");
 	if (dig.quota > 0) {
 		dig.block_size = cfg.value_int(1, "practice.dig.block_size");
-		orig_are_frame = DetourFunction(
-			(BYTE*)(0x4107F0), (BYTE*)(hook_are_frame));
+        DetourAttachEx(&(PVOID&)true_are_frame, (void*)hook_are_frame, (PDETOUR_TRAMPOLINE*)&orig_are_frame, nullptr, nullptr);
 	}
+
+    int res;
+    if ((res = DetourTransactionCommit()) != NO_ERROR) {
+      printf("detour error: %d\n", res);
+    } 
+
 }

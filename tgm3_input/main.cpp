@@ -6,9 +6,10 @@
 #include "keyboard.h"
 #include "joystick.h"
 #include <memory>
-#include <Windows.h>
+#include <windows.h>
 #include <detours.h>
 #include <intrin.h>
+#include "SDL3/SDL.h"
 
 keyboard keyboard_device;
 joystick joystick_device;
@@ -20,6 +21,7 @@ base_input *devices[] = {
 const config cfg("tgm3.cfg");
 
 using window_proc_t = LRESULT(CALLBACK*)(HWND, UINT, WPARAM, LPARAM);
+static window_proc_t true_window_proc = (window_proc_t)0x451400;
 static window_proc_t orig_window_proc;
 /**
  * hook_window_proc - Window proc hook for raw input
@@ -86,6 +88,7 @@ static LRESULT hook_window_proc(
 }
 
 using get_jvs_data_t = char*(*)(int);
+static get_jvs_data_t true_get_jvs_data = (get_jvs_data_t)0x45D490;
 static get_jvs_data_t orig_get_jvs_data;
 /**
  * hook_get_jvs_data - TGM3 input hook
@@ -114,9 +117,10 @@ static char *hook_get_jvs_data(const int unknown)
  *
  * Set free play mode
  */
+static void (*true_set_play_mode)() = (void (*)())0x452CE0;
 static void hook_set_play_mode()
 {
-	*(int*)(0x6418EC) = 3;
+    *(int*)(0x6418EC) = 3;
 }
 
 /**
@@ -126,6 +130,7 @@ static void hook_set_play_mode()
  *
  * Rescale sprites for different resolutions because Arika used GL_POINTS
  */
+void (*true_set_sprite_scale)(char *sprite, const float scale) = (void(*)(char*, const float))0x434E00;
 void hook_set_sprite_scale(char *sprite, const float scale)
 {
 	const auto res_y = *(int*)(0x40D160);
@@ -144,6 +149,7 @@ BOOL CALLBACK monitor_enum(HMONITOR monitor, HDC hdc, LPRECT rect, LPARAM param)
 }
 
 using position_window_t = void(*)(int);
+position_window_t true_position_window = (position_window_t)0x450E50;
 position_window_t orig_position_window;
 /**
  * hook_position_window - Position the window to a different monitor
@@ -234,14 +240,19 @@ int CALLBACK hook_WinMain(
 	for (auto &device : devices)
 		device->init(cfg);
 
-	DetourFunction((BYTE*)(0x452CE0), (BYTE*)(hook_set_play_mode));
-	DetourFunction((BYTE*)(0x434E00), (BYTE*)(hook_set_sprite_scale));
-	orig_position_window = (position_window_t)(DetourFunction(
-		(BYTE*)(0x450E50), (BYTE*)(hook_position_window)));
-	orig_window_proc = (window_proc_t)(DetourFunction(
-		(BYTE*)(0x451400), (BYTE*)(hook_window_proc)));
-	orig_get_jvs_data = (get_jvs_data_t)(DetourFunction(
-		(BYTE*)(0x45D490), (BYTE*)(hook_get_jvs_data)));
+    DetourTransactionBegin();
+    DetourUpdateThread(GetCurrentThread());
+
+	DetourAttach(&(PVOID&)(true_set_play_mode), (BYTE*)(hook_set_play_mode));
+	DetourAttach(&(PVOID&)(true_set_sprite_scale), (BYTE*)(hook_set_sprite_scale));
+
+    DetourAttachEx(&(PVOID&)true_position_window, (void*)hook_position_window, (PDETOUR_TRAMPOLINE*)&orig_position_window, nullptr, nullptr);
+    DetourAttachEx(&(PVOID&)true_window_proc, (void*)hook_window_proc, (PDETOUR_TRAMPOLINE*)&orig_window_proc, nullptr, NULL);
+    DetourAttachEx(&(PVOID&)true_get_jvs_data, (void*)hook_get_jvs_data, (PDETOUR_TRAMPOLINE*)&orig_get_jvs_data, nullptr, nullptr);
+
+    if ((res = DetourTransactionCommit()) != NO_ERROR) {
+      printf("detour error: %d\n", res);
+    } 
 
 	// Demo playback
 	if (cmdline != nullptr && *cmdline != '\0')

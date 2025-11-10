@@ -25,7 +25,7 @@ class config {
 	std::map<std::string, std::string> kv_map;
 
 	// Handle a single token
-	void config::handle_token(std::string token, struct parse_state *state);
+	void handle_token(std::string token, struct parse_state *state);
 
 public:
 	// Split the file into keyvalues

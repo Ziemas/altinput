@@ -1,7 +1,7 @@
 #pragma once
 
 #include "base_input.h"
-#include <Windows.h>
+#include <windows.h>
 #include <hidsdi.h>
 #include <list>
 #include <vector>

@@ -5,9 +5,10 @@
 #include <limits>
 #include <codecvt>
 #include <sstream>
-#include <Windows.h>
+#include <windows.h>
 #include <subauth.h>
 #include <hidsdi.h>
+#include <cmath>
 
 /**
  * init - Initialize an input device from a config

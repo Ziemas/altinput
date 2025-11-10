@@ -1,7 +1,8 @@
 #define WIN32_LEAN_AND_MEAN
 #include "keyboard.h"
 #include "../config.h"
-#include <Windows.h>
+#include <windows.h>
+#include <limits>
 
 /**
  * init - Initialize an input device from a config

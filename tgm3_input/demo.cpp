@@ -3,8 +3,8 @@
 #include <string>
 #include <ctime>
 
-#include <Windows.h>
-#include <detours.h.>
+#include <windows.h>
+#include <detours.h>
 #include <intrin.h>
 
 static std::ifstream input;
@@ -13,6 +13,7 @@ static std::ofstream output;
 static std::ofstream out_info;
 
 using get_jvs_data_t = char*(*)(int);
+static get_jvs_data_t get_jvs_data = (get_jvs_data_t)0x45D490;
 static get_jvs_data_t orig_get_jvs_data;
 
 static const char format_version = 0;
@@ -99,6 +100,7 @@ static void play_write_sram(
 }
 
 using SwapBuffers_t = BOOL(WINAPI*)(HDC);
+SwapBuffers_t _SwapBuffers = SwapBuffers;
 SwapBuffers_t orig_SwapBuffers;
 /**
  * play_SwapBuffers - SwapBuffers hook
@@ -206,83 +208,91 @@ void rec_calc_final_grade(void *data)
 	out_info.write((char*)(&start_frame), sizeof(start_frame));
 }
 
+static void* random = (void*)0x431F20;
+static void* read_sram = (void*)0x44B690;
+static void* write_sram = (void*)0x44B7E0;
+
 /**
  * setup_playback - Install hooks for demo playback
  * @name:	Demo file to play
  *
  * Hook the SRAM reading function and the RNG to read from the demo file and
- * hook the SRAM write functions to do nothing 
+ * hook the SRAM write functions to do nothing
  */
 void setup_playback(const char *cmdline)
 {
-	orig_get_jvs_data = (get_jvs_data_t)(DetourFunction(
-		(BYTE*)(0x45D490), (BYTE*)(play_get_jvs_data)));
-	DetourFunction((BYTE*)(0x431F20), (BYTE*)(play_random));
-	DetourFunction((BYTE*)(0x44B690), (BYTE*)(play_read_sram));
-	DetourFunction((BYTE*)(0x44B7E0), (BYTE*)(play_write_sram));
-	orig_SwapBuffers = (SwapBuffers_t)(DetourFunction(
-		(BYTE*)(SwapBuffers), (BYTE*)(play_SwapBuffers)));
 
-	char name[MAX_PATH];
-	int target_game = 0;
-	sscanf_s(cmdline, "%s %i", name, MAX_PATH, &target_game);
+    DetourTransactionBegin();
+    DetourUpdateThread(GetCurrentThread());
 
-	char demo_filename[MAX_PATH];
-	sprintf_s(demo_filename, MAX_PATH, "demos/%s.dem", name);
-	input.open(demo_filename, std::ios::binary);
-	if (input.fail()) {
-		MessageBox(
-			nullptr,
-			"Failed to open demo file for playback.",
-			"Error",
-			MB_OK);
+    DetourAttachEx((void**)&get_jvs_data, (void*)play_get_jvs_data, nullptr, (void**)&orig_get_jvs_data, NULL);
 
-		exit(EXIT_FAILURE);
-	}
+    DetourAttach(&random, (void*)(play_random));
+    DetourAttach(&read_sram, (void*)(play_read_sram));
+    DetourAttach(&write_sram, (void*)(play_write_sram));
 
-	char info_filename[MAX_PATH];
-	sprintf_s(info_filename, MAX_PATH, "demos/%s.inf", name);
-	std::ifstream in_info(info_filename, std::ios::binary);
-	if (in_info.fail()) {
-		// old demo, no info file
-		target_frame = 0;
-		return;
-	}
+    DetourAttachEx((void**)&_SwapBuffers, (void*)play_SwapBuffers, nullptr, (void**)&orig_SwapBuffers, NULL);
+    DetourTransactionCommit();
 
-	// For backwards compatibility
-	char target_version;
-	in_info.read(&target_version, 1);
+    char name[MAX_PATH];
+    int target_game = 0;
+    sscanf_s(cmdline, "%s %i", name, MAX_PATH, &target_game);
 
-	int game_num = 0;
-	while (true) {
-		int frames_played;
-		in_info.read((char*)(&frames_played), sizeof(frames_played));
+    char demo_filename[MAX_PATH];
+    sprintf_s(demo_filename, MAX_PATH, "demos/%s.dem", name);
+    input.open(demo_filename, std::ios::binary);
+    if (input.fail()) {
+        MessageBox(
+            nullptr,
+            "Failed to open demo file for playback.",
+            "Error",
+            MB_OK);
 
-		if (in_info.eof()) {
-			MessageBox(
-				nullptr,
-				"Failed to locate the target game in the demo .inf file.",
-				cmdline,
-				MB_OK);
+        exit(EXIT_FAILURE);
+    }
 
-			exit(EXIT_FAILURE);
-		}
+    char info_filename[MAX_PATH];
+    sprintf_s(info_filename, MAX_PATH, "demos/%s.inf", name);
+    std::ifstream in_info(info_filename, std::ios::binary);
+    if (in_info.fail()) {
+        // old demo, no info file
+        target_frame = 0;
+        return;
+    }
 
-		short mode;
-		in_info.read((char*)(&mode), sizeof(mode));
-		short level;
-		in_info.read((char*)(&level), sizeof(level));
-		char grade;
-		in_info.read(&grade, 1);
-		int start_frame;
-		in_info.read((char*)(&start_frame), sizeof(start_frame));
+    // For backwards compatibility
+    char target_version;
+    in_info.read(&target_version, 1);
 
-		if (game_num++ == target_game) {
-			target_frame = start_frame;
-			break;
-		}
-	}
+    int game_num = 0;
+    while (true) {
+        int frames_played;
+        in_info.read((char*)(&frames_played), sizeof(frames_played));
 
+        if (in_info.eof()) {
+            MessageBox(
+                nullptr,
+                "Failed to locate the target game in the demo .inf file.",
+                cmdline,
+                MB_OK);
+
+            exit(EXIT_FAILURE);
+        }
+
+        short mode;
+        in_info.read((char*)(&mode), sizeof(mode));
+        short level;
+        in_info.read((char*)(&level), sizeof(level));
+        char grade;
+        in_info.read(&grade, 1);
+        int start_frame;
+        in_info.read((char*)(&start_frame), sizeof(start_frame));
+
+        if (game_num++ == target_game) {
+            target_frame = start_frame;
+            break;
+        }
+    }
 }
 
 /**
@@ -310,12 +320,12 @@ void setup_recording()
 	// Version
 	out_info.write(&format_version, 1);
 
-	orig_get_jvs_data = (get_jvs_data_t)(DetourFunction(
-		(BYTE*)(0x45D490), (BYTE*)(rec_get_jvs_data)));
-	orig_random = (random_t)(DetourFunction(
-		(BYTE*)(0x431F20), (BYTE*)(rec_random)));
-	orig_read_sram = (read_sram_t)(DetourFunction(
-		(BYTE*)(0x44B690), (BYTE*)(rec_read_sram)));
-	orig_calc_final_grade = (unknown_game_over_t)(DetourFunction(
-		(BYTE*)(0x406B20), (BYTE*)(rec_calc_final_grade)));
+	//orig_get_jvs_data = (get_jvs_data_t)(DetourFunction(
+	//	(BYTE*)(0x45D490), (BYTE*)(rec_get_jvs_data)));
+	//orig_random = (random_t)(DetourFunction(
+	//	(BYTE*)(0x431F20), (BYTE*)(rec_random)));
+	//orig_read_sram = (read_sram_t)(DetourFunction(
+	//	(BYTE*)(0x44B690), (BYTE*)(rec_read_sram)));
+	//orig_calc_final_grade = (unknown_game_over_t)(DetourFunction(
+	//	(BYTE*)(0x406B20), (BYTE*)(rec_calc_final_grade)));
 }

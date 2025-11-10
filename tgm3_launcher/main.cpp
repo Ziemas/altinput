@@ -1,6 +1,6 @@
 #define WIN32_LEAN_AND_MEAN
-#include "../config.h"
-#include <Windows.h>
+#include "config.h"
+#include <windows.h>
 #include <sstream>
 #include <iostream>
 
@@ -196,7 +196,7 @@ int main(const int argc, const char *argv[])
 
 	apply_patches(proc_info.hProcess);
 
-	inject_dll(proc_info.hProcess, "tgm3_input.dll");
+	inject_dll(proc_info.hProcess, "ti_input.dll");
 	inject_dll(proc_info.hProcess, "typex_io.dll");
 	ResumeThread(proc_info.hThread);
 
